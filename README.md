@@ -1,5 +1,10 @@
 # Casting
 
+[![Crates.io](https://img.shields.io/crates/v/casting-cli.svg)](https://crates.io/crates/casting-cli)
+[![Documentation](https://docs.rs/casting-cli/badge.svg)](https://docs.rs/casting-cli)
+[![License](https://img.shields.io/crates/l/casting-cli.svg)](https://github.com/ynishi/casting#license)
+[![Downloads](https://img.shields.io/crates/d/casting-cli.svg)](https://crates.io/crates/casting-cli)
+
 **Cast a Persona onto your CLI** 🎭
 
 Casting is a wrapper tool that gives existing CLI tools an AI-driven "personality". Transform mundane command-line tools into friendly characters that assist you.
@@ -14,10 +19,16 @@ Casting is a wrapper tool that gives existing CLI tools an AI-driven "personalit
 
 ### Installation
 
-#### Option 1: Install from source
+#### Option 1: Install from crates.io (Recommended)
 
 ```bash
-git clone https://github.com/yourusername/casting.git
+cargo install casting-cli
+```
+
+#### Option 2: Install from source
+
+```bash
+git clone https://github.com/ynishi/casting.git
 cd casting
 cargo install --path crates/casting-cli
 ```
