@@ -11,6 +11,11 @@ edition = "2021"
 authors = ["Yutaka Nishimura"]
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/ynishi/casting"
+description = "Cast a Persona onto your CLI - AI-driven personalities for command-line tools"
+homepage = "https://github.com/ynishi/casting"
+keywords = ["cli", "ai", "claude", "persona", "wrapper"]
+categories = ["command-line-utilities"]
+readme = "README.md"
 
 [workspace.dependencies]
 # CLI dependencies
