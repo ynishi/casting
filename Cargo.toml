@@ -33,6 +33,13 @@ chrono = "0.4"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
+# HTTP client for API specs
+reqwest = { version = "0.12", features = ["blocking", "json"] }
+# OpenAPI spec parser
+openapiv3 = "2.0"
+# Schema versioning and migration
+version-migrate = "0.16.0"
+
 [profile.release]
 opt-level = 3
 lto = true
