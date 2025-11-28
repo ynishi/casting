@@ -38,7 +38,7 @@ reqwest = { version = "0.12", features = ["blocking", "json"] }
 # OpenAPI spec parser
 openapiv3 = "2.0"
 # Schema versioning and migration
-version-migrate = "0.16.0"
+version-migrate = "0.18.2"
 
 [profile.release]
 opt-level = 3

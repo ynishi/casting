@@ -5,6 +5,7 @@ use std::fs;
 use std::io;
 use std::path::PathBuf;
 use std::process::Command;
+use version_migrate::migrator;
 use version_migrate::DeriveQueryable as Queryable;
 use version_migrate::{IntoDomain, MigratesTo, Migrator, Versioned};
 
@@ -295,15 +296,7 @@ fn format_api_spec_as_help(spec: &openapiv3::OpenAPI) -> String {
 
 /// Setup migrator for ToolConfig versioning
 fn setup_config_migrator() -> anyhow::Result<Migrator> {
-    let config_path = Migrator::define("tool_config")
-        .from::<ToolConfigV1>()
-        .step::<ToolConfigV2>()
-        .into_with_save::<ToolConfig>(); // Enable domain saving
-
-    let mut migrator = Migrator::new();
-    migrator.register(config_path)?;
-
-    Ok(migrator)
+    Ok(migrator!("tool_config" => [ToolConfigV1, ToolConfigV2, ToolConfig], save = true)?)
 }
 
 fn handle_list() -> anyhow::Result<()> {

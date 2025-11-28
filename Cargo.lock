@@ -1744,9 +1744,9 @@ checksum = "accd4ea62f7bb7a82fe23066fb0957d48ef677f6eeb8215f372f52e48bb32426"
 
 [[package]]
 name = "version-migrate"
-version = "0.16.0"
+version = "0.18.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fdc9c0fb570740f21f6f44fc67aa8d2883e9c82a2b72790ddf9605c54a0ed6cf"
+checksum = "a3537e7bc592d1ee6c81e955dc3403ca29a05f9a73fae19d3aa2aefc205408c8"
 dependencies = [
  "base64",
  "dirs",
@@ -1762,9 +1762,9 @@ dependencies = [
 
 [[package]]
 name = "version-migrate-macro"
-version = "0.16.0"
+version = "0.18.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8da8f24f6c5e6d982a771caa2aa02ca11ff48212a42ea9e2c52eeb9a8c1541ac"
+checksum = "34de3dc3bc7342bfb91597ab9e42ed9ebb295f0a804fe35b06a4ea458e770371"
 dependencies = [
  "proc-macro2",
  "quote",
