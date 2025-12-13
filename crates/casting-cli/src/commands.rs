@@ -3,7 +3,10 @@ use crate::api::{fetch_api_spec, format_api_spec_as_help};
 use crate::cli::{Cli, TypeArg};
 use crate::prompt::generate_system_prompt;
 use crate::tool_config::{setup_config_migrator, ToolConfig, ToolType};
-use crate::utils::{find_tool_binary, get_tool_config_dir, get_tool_help};
+use crate::utils::{
+    find_tool_binary, generate_unique_aliases, get_tool_config_dir, get_tool_help,
+    resolve_tool_name,
+};
 use clap::CommandFactory;
 use clap_complete::{generate, Shell};
 use std::fs;
@@ -29,12 +32,10 @@ fn detect_tool_type(
     if let Some(type_arg) = explicit_type {
         match type_arg {
             TypeArg::Api => {
-                let spec_url = spec.ok_or_else(|| {
-                    anyhow::anyhow!("--type api requires --spec and --base-url")
-                })?;
-                let base_url_str = base_url.ok_or_else(|| {
-                    anyhow::anyhow!("--type api requires --spec and --base-url")
-                })?;
+                let spec_url = spec
+                    .ok_or_else(|| anyhow::anyhow!("--type api requires --spec and --base-url"))?;
+                let base_url_str = base_url
+                    .ok_or_else(|| anyhow::anyhow!("--type api requires --spec and --base-url"))?;
                 println!("🔧 Type: API (explicit --type)");
                 let api_spec = fetch_api_spec(&spec_url)?;
                 let help = format_api_spec_as_help(&api_spec);
@@ -115,19 +116,12 @@ pub fn handle_make(
     println!();
 
     // 1. Detect or use explicit type
-    let (detected, help_output) =
-        detect_tool_type(&tool_name, explicit_type, spec, base_url)?;
+    let (detected, help_output) = detect_tool_type(&tool_name, explicit_type, spec, base_url)?;
 
     let (tool_type, type_label) = match detected {
-        DetectedType::Cli { bin_path } => {
-            (ToolType::Cli { bin_path }, "CLI")
-        }
-        DetectedType::Api { spec_url, base_url } => {
-            (ToolType::Api { spec_url, base_url }, "API")
-        }
-        DetectedType::Expert => {
-            (ToolType::Expert, "Expert")
-        }
+        DetectedType::Cli { bin_path } => (ToolType::Cli { bin_path }, "CLI"),
+        DetectedType::Api { spec_url, base_url } => (ToolType::Api { spec_url, base_url }, "API"),
+        DetectedType::Expert => (ToolType::Expert, "Expert"),
     };
 
     if !help_output.is_empty() {
@@ -138,11 +132,15 @@ pub fn handle_make(
     let output_dir = get_tool_config_dir(&tool_name)?;
     fs::create_dir_all(&output_dir)?;
 
-    // 3. Generate config.json (save as V2 format with version)
+    // 3. Generate aliases for multi-word names (especially Expert types)
+    let aliases = generate_unique_aliases(&tool_name)?;
+
+    // 4. Generate config.json (save as V3 format with version)
     let config = ToolConfig {
         tool_name: tool_name.clone(),
         tool_type: tool_type.clone(),
         persona: persona.clone(),
+        aliases: aliases.clone(),
         created_at: chrono::Utc::now().to_rfc3339(),
     };
 
@@ -152,16 +150,16 @@ pub fn handle_make(
     let config_path = output_dir.join("config.json");
     fs::write(&config_path, config_json)?;
 
-    // 4. Save help.txt (even if empty for Expert)
+    // 5. Save help.txt (even if empty for Expert)
     let help_path = output_dir.join("help.txt");
     fs::write(&help_path, &help_output)?;
 
-    // 5. Generate system_prompt.txt
+    // 6. Generate system_prompt.txt
     let system_prompt = generate_system_prompt(&tool_name, &persona, &help_output, &tool_type);
     let prompt_path = output_dir.join("system_prompt.txt");
     fs::write(&prompt_path, &system_prompt)?;
 
-    // 6. Summary output
+    // 7. Summary output
     println!();
     println!("┌─────────────────────────────────────────");
     println!("│ ✅ Registered: {} ({})", tool_name, type_label);
@@ -179,10 +177,17 @@ pub fn handle_make(
             println!("│ 💡 Generic expertise persona");
         }
     }
+    if !aliases.is_empty() {
+        println!("│ 🏷️  Aliases: {}", aliases.join(", "));
+    }
     println!("│ 📁 {}", output_dir.display());
     println!("└─────────────────────────────────────────");
     println!();
-    println!("💡 Run: casting repl \"{}\"", tool_name);
+    if !aliases.is_empty() {
+        println!("💡 Run: casting repl {} (or \"{}\")", aliases[0], tool_name);
+    } else {
+        println!("💡 Run: casting repl \"{}\"", tool_name);
+    }
 
     Ok(())
 }
@@ -249,6 +254,10 @@ pub fn handle_list() -> anyhow::Result<()> {
             }
         }
 
+        if !config.aliases.is_empty() {
+            println!("    🏷️  Aliases: {}", config.aliases.join(", "));
+        }
+
         // 日時を見やすくフォーマット
         if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(&config.created_at) {
             println!("    📅 Created: {}", dt.format("%Y-%m-%d %H:%M:%S"));
@@ -258,7 +267,7 @@ pub fn handle_list() -> anyhow::Result<()> {
         println!();
     }
 
-    println!("💡 Use with: casting repl <TOOL>");
+    println!("💡 Use with: casting repl <TOOL> (or alias)");
 
     Ok(())
 }
@@ -267,17 +276,23 @@ pub fn handle_list() -> anyhow::Result<()> {
 pub fn handle_repl(tool: Option<String>) -> anyhow::Result<()> {
     let mut cmd = Command::new("claude");
 
-    if let Some(ref tool_name) = tool {
+    if let Some(ref input_name) = tool {
+        // Try to resolve alias to actual tool name
+        let tool_name = resolve_tool_name(input_name)?.unwrap_or_else(|| input_name.clone());
+
+        if &tool_name != input_name {
+            println!("🔗 Resolved alias '{}' → '{}'", input_name, tool_name);
+        }
         println!("🎬 Starting REPL for: {}", tool_name);
 
         // system_prompt.txt を読み込み
-        let prompt_path = get_tool_config_dir(tool_name)?.join("system_prompt.txt");
+        let prompt_path = get_tool_config_dir(&tool_name)?.join("system_prompt.txt");
 
         if !prompt_path.exists() {
             anyhow::bail!(
-                "Tool '{}' is not configured. Run: casting make {}",
-                tool_name,
-                tool_name
+                "Tool '{}' is not configured. Run: casting make \"{}\"",
+                input_name,
+                input_name
             );
         }
 
