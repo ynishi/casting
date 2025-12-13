@@ -1,0 +1,309 @@
+/// Command handlers for CLI operations
+use crate::api::{fetch_api_spec, format_api_spec_as_help};
+use crate::cli::{Cli, TypeArg};
+use crate::prompt::generate_system_prompt;
+use crate::tool_config::{setup_config_migrator, ToolConfig, ToolType};
+use crate::utils::{find_tool_binary, get_tool_config_dir, get_tool_help};
+use clap::CommandFactory;
+use clap_complete::{generate, Shell};
+use std::fs;
+use std::io;
+use std::path::PathBuf;
+use std::process::Command;
+
+/// Detected type result with additional info
+enum DetectedType {
+    Cli { bin_path: String },
+    Api { spec_url: String, base_url: String },
+    Expert,
+}
+
+/// Detect tool type based on arguments and heuristics
+fn detect_tool_type(
+    name: &str,
+    explicit_type: Option<TypeArg>,
+    spec: Option<String>,
+    base_url: Option<String>,
+) -> anyhow::Result<(DetectedType, String)> {
+    // 1. Explicit --type takes priority
+    if let Some(type_arg) = explicit_type {
+        match type_arg {
+            TypeArg::Api => {
+                let spec_url = spec.ok_or_else(|| {
+                    anyhow::anyhow!("--type api requires --spec and --base-url")
+                })?;
+                let base_url_str = base_url.ok_or_else(|| {
+                    anyhow::anyhow!("--type api requires --spec and --base-url")
+                })?;
+                println!("🔧 Type: API (explicit --type)");
+                let api_spec = fetch_api_spec(&spec_url)?;
+                let help = format_api_spec_as_help(&api_spec);
+                return Ok((
+                    DetectedType::Api {
+                        spec_url,
+                        base_url: base_url_str,
+                    },
+                    help,
+                ));
+            }
+            TypeArg::Cli => {
+                println!("🔧 Type: CLI (explicit --type)");
+                let bin_path = find_tool_binary(name)?;
+                let help = get_tool_help(name)?;
+                return Ok((DetectedType::Cli { bin_path }, help));
+            }
+            TypeArg::Expert => {
+                println!("🔧 Type: Expert (explicit --type)");
+                return Ok((DetectedType::Expert, String::new()));
+            }
+        }
+    }
+
+    // 2. --spec provided → API
+    if let (Some(spec_url), Some(base_url_str)) = (spec, base_url) {
+        println!("🔍 Detected: API (--spec provided)");
+        let api_spec = fetch_api_spec(&spec_url)?;
+        let help = format_api_spec_as_help(&api_spec);
+        return Ok((
+            DetectedType::Api {
+                spec_url,
+                base_url: base_url_str,
+            },
+            help,
+        ));
+    }
+
+    // 3. Multi-word name → Expert
+    if name.contains(' ') {
+        println!("🔍 Detected: Expert (multi-word name)");
+        return Ok((DetectedType::Expert, String::new()));
+    }
+
+    // 4. Single word → try CLI, fallback to Expert
+    println!("🔍 Detecting type for '{}'...", name);
+    match find_tool_binary(name) {
+        Ok(bin_path) => {
+            match get_tool_help(name) {
+                Ok(help) => {
+                    println!("✓ Found CLI tool at: {}", bin_path);
+                    Ok((DetectedType::Cli { bin_path }, help))
+                }
+                Err(_) => {
+                    // Binary found but no help - still treat as CLI
+                    println!("✓ Found CLI tool at: {} (no help available)", bin_path);
+                    Ok((DetectedType::Cli { bin_path }, String::new()))
+                }
+            }
+        }
+        Err(_) => {
+            println!("✗ '{}' not found as CLI tool", name);
+            println!("✓ Registering as Expert");
+            Ok((DetectedType::Expert, String::new()))
+        }
+    }
+}
+
+/// Handle the `make` command - create a new tool configuration
+pub fn handle_make(
+    tool_name: String,
+    persona: Option<String>,
+    explicit_type: Option<TypeArg>,
+    spec: Option<String>,
+    base_url: Option<String>,
+) -> anyhow::Result<()> {
+    println!("✨ Creating configuration for: {}", tool_name);
+    println!();
+
+    // 1. Detect or use explicit type
+    let (detected, help_output) =
+        detect_tool_type(&tool_name, explicit_type, spec, base_url)?;
+
+    let (tool_type, type_label) = match detected {
+        DetectedType::Cli { bin_path } => {
+            (ToolType::Cli { bin_path }, "CLI")
+        }
+        DetectedType::Api { spec_url, base_url } => {
+            (ToolType::Api { spec_url, base_url }, "API")
+        }
+        DetectedType::Expert => {
+            (ToolType::Expert, "Expert")
+        }
+    };
+
+    if !help_output.is_empty() {
+        println!("📖 Retrieved documentation ({} bytes)", help_output.len());
+    }
+
+    // 2. Create output directory
+    let output_dir = get_tool_config_dir(&tool_name)?;
+    fs::create_dir_all(&output_dir)?;
+
+    // 3. Generate config.json (save as V2 format with version)
+    let config = ToolConfig {
+        tool_name: tool_name.clone(),
+        tool_type: tool_type.clone(),
+        persona: persona.clone(),
+        created_at: chrono::Utc::now().to_rfc3339(),
+    };
+
+    let migrator = setup_config_migrator()?;
+    let config_json = migrator.save_domain("tool_config", config)?;
+
+    let config_path = output_dir.join("config.json");
+    fs::write(&config_path, config_json)?;
+
+    // 4. Save help.txt (even if empty for Expert)
+    let help_path = output_dir.join("help.txt");
+    fs::write(&help_path, &help_output)?;
+
+    // 5. Generate system_prompt.txt
+    let system_prompt = generate_system_prompt(&tool_name, &persona, &help_output, &tool_type);
+    let prompt_path = output_dir.join("system_prompt.txt");
+    fs::write(&prompt_path, &system_prompt)?;
+
+    // 6. Summary output
+    println!();
+    println!("┌─────────────────────────────────────────");
+    println!("│ ✅ Registered: {} ({})", tool_name, type_label);
+    if let Some(ref p) = persona {
+        println!("│ 🎭 Persona: {}", p);
+    }
+    match &tool_type {
+        ToolType::Cli { bin_path } => {
+            println!("│ 📍 Binary: {}", bin_path);
+        }
+        ToolType::Api { base_url, .. } => {
+            println!("│ 🌐 Base URL: {}", base_url);
+        }
+        ToolType::Expert => {
+            println!("│ 💡 Generic expertise persona");
+        }
+    }
+    println!("│ 📁 {}", output_dir.display());
+    println!("└─────────────────────────────────────────");
+    println!();
+    println!("💡 Run: casting repl \"{}\"", tool_name);
+
+    Ok(())
+}
+
+/// Handle the `list` command - list all configured tools
+pub fn handle_list() -> anyhow::Result<()> {
+    let home = std::env::var("HOME")?;
+    let tools_dir = PathBuf::from(home).join(".casting").join("tools");
+
+    if !tools_dir.exists() {
+        println!("📭 No tools configured yet.");
+        println!("\n💡 Create your first tool with: casting make <TOOL> --persona <KEYWORD>");
+        return Ok(());
+    }
+
+    let migrator = setup_config_migrator()?;
+    let entries = fs::read_dir(&tools_dir)?;
+    let mut configs = Vec::new();
+
+    for entry in entries {
+        let entry = entry?;
+        let path = entry.path();
+
+        if path.is_dir() {
+            let config_path = path.join("config.json");
+            if config_path.exists() {
+                let config_str = fs::read_to_string(&config_path)?;
+
+                // Try to load with migration support
+                let config: ToolConfig = migrator.load_with_fallback("tool_config", &config_str)?;
+                configs.push(config);
+            }
+        }
+    }
+
+    if configs.is_empty() {
+        println!("📭 No tools configured yet.");
+        println!("\n💡 Create your first tool with: casting make <TOOL> --persona <KEYWORD>");
+        return Ok(());
+    }
+
+    println!("📁 Configured Tools:\n");
+
+    for config in configs {
+        println!("  {}", config.tool_name);
+        if let Some(persona) = &config.persona {
+            println!("    🎭 Persona: {}", persona);
+        } else {
+            println!("    🎭 Persona: (none)");
+        }
+
+        match &config.tool_type {
+            ToolType::Cli { bin_path } => {
+                println!("    💻 Type: CLI");
+                println!("    📍 Binary: {}", bin_path);
+            }
+            ToolType::Api { spec_url, base_url } => {
+                println!("    🌐 Type: API");
+                println!("    📍 Base URL: {}", base_url);
+                println!("    📄 Spec: {}", spec_url);
+            }
+            ToolType::Expert => {
+                println!("    🧠 Type: Expert");
+            }
+        }
+
+        // 日時を見やすくフォーマット
+        if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(&config.created_at) {
+            println!("    📅 Created: {}", dt.format("%Y-%m-%d %H:%M:%S"));
+        } else {
+            println!("    📅 Created: {}", config.created_at);
+        }
+        println!();
+    }
+
+    println!("💡 Use with: casting repl <TOOL>");
+
+    Ok(())
+}
+
+/// Handle the `repl` command - start a REPL session with Claude Code
+pub fn handle_repl(tool: Option<String>) -> anyhow::Result<()> {
+    let mut cmd = Command::new("claude");
+
+    if let Some(ref tool_name) = tool {
+        println!("🎬 Starting REPL for: {}", tool_name);
+
+        // system_prompt.txt を読み込み
+        let prompt_path = get_tool_config_dir(tool_name)?.join("system_prompt.txt");
+
+        if !prompt_path.exists() {
+            anyhow::bail!(
+                "Tool '{}' is not configured. Run: casting make {}",
+                tool_name,
+                tool_name
+            );
+        }
+
+        let system_prompt = fs::read_to_string(&prompt_path)?;
+        println!("📝 Loaded system prompt from: {}", prompt_path.display());
+
+        // Claude Code に --system-prompt を渡す
+        cmd.arg("--system-prompt").arg(&system_prompt);
+    } else {
+        println!("🎬 Starting Claude Code REPL...");
+    }
+
+    // Claude Code を起動
+    let status = cmd.status()?;
+
+    if !status.success() {
+        anyhow::bail!("Claude Code exited with error");
+    }
+
+    Ok(())
+}
+
+/// Handle the `completion` command - generate shell completion scripts
+pub fn handle_completion(shell: Shell) -> anyhow::Result<()> {
+    let mut cmd = Cli::command();
+    let name = cmd.get_name().to_string();
+    generate(shell, &mut cmd, name, &mut io::stdout());
+    Ok(())
+}
