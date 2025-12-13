@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
 
 interface ToolConfig {
@@ -8,40 +8,77 @@ interface ToolConfig {
   created_at: string;
 }
 
+interface Message {
+  role: "user" | "assistant";
+  content: string;
+}
+
 function App() {
-  const [messages, setMessages] = useState<Array<{ role: string; content: string }>>([]);
-  const [input, setInput] = useState("");
   const [toolConfig, setToolConfig] = useState<ToolConfig | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [messages, setMessages] = useState<Message[]>([]);
+  const [input, setInput] = useState("");
+  const [isLoading, setIsLoading] = useState(false);
+  const messagesEndRef = useRef<HTMLDivElement>(null);
 
   // Get tool name from command line args (we'll implement this later)
   // For now, hardcode to "kanri" for testing
   const toolName = "kanri";
 
   useEffect(() => {
-    // Load tool configuration on mount
+    console.log("🔍 Starting initialization...");
+
+    // Load tool configuration and initialize session
     invoke<ToolConfig>("get_tool_config", { toolName })
       .then((config) => {
+        console.log("✅ Tool config loaded:", config);
         setToolConfig(config);
+        return invoke("init_claude_session", { toolName });
+      })
+      .then(() => {
+        console.log("✅ Claude session initialized");
       })
       .catch((err) => {
-        setError(err);
+        console.error("❌ Error:", err);
+        setError(String(err));
       });
   }, [toolName]);
 
-  const handleSend = () => {
-    if (!input.trim()) return;
+  // Auto-scroll to bottom
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messages]);
 
-    setMessages([...messages, { role: "user", content: input }]);
+  const handleSend = async () => {
+    if (!input.trim() || isLoading) return;
+
+    const userMessage = input.trim();
     setInput("");
+    setMessages((prev) => [...prev, { role: "user", content: userMessage }]);
+    setIsLoading(true);
 
-    // TODO: Integrate with Claude Code
-    setTimeout(() => {
-      setMessages(prev => [...prev, {
-        role: "assistant",
-        content: "This is a placeholder response. Claude integration coming soon!"
-      }]);
-    }, 500);
+    try {
+      console.log("📤 Sending to Claude:", userMessage);
+      const response = await invoke<string>("send_message", { message: userMessage });
+      console.log("✅ Got response:", response);
+
+      setMessages((prev) => [...prev, { role: "assistant", content: response }]);
+    } catch (err) {
+      console.error("❌ Error:", err);
+      setMessages((prev) => [
+        ...prev,
+        { role: "assistant", content: `Error: ${err}` },
+      ]);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      handleSend();
+    }
   };
 
   if (error) {
@@ -66,8 +103,8 @@ function App() {
   return (
     <div className="flex flex-col h-full bg-gray-50">
       {/* Header */}
-      <div className="bg-white border-b border-gray-200 px-6 py-4">
-        <h1 className="text-xl font-semibold text-gray-800">
+      <div className="bg-white border-b border-gray-200 px-4 py-3">
+        <h1 className="text-lg font-semibold text-gray-800">
           Casting - {toolConfig.tool_name}
         </h1>
         {toolConfig.persona && (
@@ -76,49 +113,57 @@ function App() {
       </div>
 
       {/* Messages */}
-      <div className="flex-1 overflow-y-auto px-6 py-4 space-y-4">
+      <div className="flex-1 overflow-y-auto px-4 py-4">
         {messages.length === 0 ? (
           <div className="flex items-center justify-center h-full text-gray-400">
-            <p>Start a conversation with Kanri...</p>
+            <p>日本語入力OK！変換を確認しながらタイプできます</p>
           </div>
         ) : (
-          messages.map((msg, idx) => (
-            <div
-              key={idx}
-              className={`flex ${msg.role === "user" ? "justify-end" : "justify-start"}`}
-            >
+          <div className="space-y-4">
+            {messages.map((msg, idx) => (
               <div
-                className={`max-w-[70%] rounded-lg px-4 py-2 ${
-                  msg.role === "user"
-                    ? "bg-blue-500 text-white"
-                    : "bg-white border border-gray-200 text-gray-800"
-                }`}
+                key={idx}
+                className={`flex ${msg.role === "user" ? "justify-end" : "justify-start"}`}
               >
-                {msg.content}
+                <div
+                  className={`max-w-[80%] rounded-lg px-4 py-2 ${
+                    msg.role === "user"
+                      ? "bg-blue-500 text-white"
+                      : "bg-white border border-gray-200 text-gray-800"
+                  }`}
+                >
+                  <pre className="whitespace-pre-wrap font-sans">{msg.content}</pre>
+                </div>
               </div>
-            </div>
-          ))
+            ))}
+            <div ref={messagesEndRef} />
+          </div>
         )}
       </div>
 
-      {/* Input */}
-      <div className="bg-white border-t border-gray-200 px-6 py-4">
+      {/* Input Area */}
+      <div className="bg-white border-t border-gray-200 px-4 py-3">
         <div className="flex gap-2">
-          <input
-            type="text"
+          <textarea
             value={input}
             onChange={(e) => setInput(e.target.value)}
-            onKeyPress={(e) => e.key === "Enter" && handleSend()}
-            placeholder="Type your message..."
-            className="flex-1 px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+            onKeyDown={handleKeyDown}
+            placeholder="メッセージを入力... (Enter: 送信, Shift+Enter: 改行)"
+            disabled={isLoading}
+            className="flex-1 px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 resize-none disabled:bg-gray-100"
+            rows={3}
           />
           <button
             onClick={handleSend}
-            className="px-6 py-2 bg-blue-500 text-white rounded-lg hover:bg-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-500"
+            disabled={isLoading || !input.trim()}
+            className="px-6 py-2 bg-blue-500 text-white rounded-lg hover:bg-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:bg-gray-300 disabled:cursor-not-allowed self-end"
           >
-            Send
+            {isLoading ? "送信中..." : "送信"}
           </button>
         </div>
+        <p className="text-xs text-gray-500 mt-2">
+          💡 日本語変換を確認しながら入力できます
+        </p>
       </div>
     </div>
   );
