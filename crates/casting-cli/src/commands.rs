@@ -1,12 +1,10 @@
 /// Command handlers for CLI operations
-use crate::api::{fetch_api_spec, format_api_spec_as_help};
-use crate::cli::{Cli, TypeArg};
-use crate::prompt::generate_system_prompt;
-use crate::tool_config::{setup_config_migrator, ToolConfig, ToolType};
-use crate::utils::{
-    find_tool_binary, generate_unique_aliases, get_tool_config_dir, get_tool_help,
-    resolve_tool_name,
+use casting_core::{
+    fetch_api_spec, format_api_spec_as_help, find_tool_binary, generate_system_prompt,
+    generate_unique_aliases, get_tool_config_dir, get_tool_help, resolve_tool_name,
+    tool_config::{setup_config_migrator, ToolConfig, ToolType},
 };
+use crate::cli::{Cli, TypeArg};
 use clap::CommandFactory;
 use clap_complete::{generate, Shell};
 use std::fs;
@@ -320,5 +318,34 @@ pub fn handle_completion(shell: Shell) -> anyhow::Result<()> {
     let mut cmd = Cli::command();
     let name = cmd.get_name().to_string();
     generate(shell, &mut cmd, name, &mut io::stdout());
+    Ok(())
+}
+
+/// Handle the `gui` command - start GUI mode with Tauri app
+pub fn handle_gui(tool: String) -> anyhow::Result<()> {
+    // Resolve alias to actual tool name
+    let tool_name = resolve_tool_name(&tool)?.unwrap_or_else(|| tool.clone());
+
+    if &tool_name != &tool {
+        println!("🔗 Resolved alias '{}' → '{}'", tool, tool_name);
+    }
+    println!("🎬 Starting GUI for: {}", tool_name);
+
+    // Check if tool is configured
+    let config_dir = get_tool_config_dir(&tool_name)?;
+    if !config_dir.exists() {
+        anyhow::bail!(
+            "Tool '{}' is not configured. Run: casting make \"{}\"",
+            tool,
+            tool
+        );
+    }
+
+    // Launch Tauri app
+    // TODO: Find the casting-app binary and launch it
+    // For now, we'll use a placeholder
+    println!("⚠️  GUI mode not fully implemented yet");
+    println!("💡 Will launch Tauri app for tool: {}", tool_name);
+
     Ok(())
 }

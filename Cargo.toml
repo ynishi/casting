@@ -2,7 +2,9 @@
 resolver = "2"
 
 members = [
+    "crates/casting-core",
     "crates/casting-cli",
+    "crates/casting-app/src-tauri",
 ]
 
 [workspace.package]

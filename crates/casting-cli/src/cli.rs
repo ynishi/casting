@@ -62,4 +62,11 @@ pub enum Commands {
         #[arg(value_enum)]
         shell: Shell,
     },
+
+    /// Start GUI mode (Tauri app)
+    Gui {
+        /// Name of the tool to wrap
+        #[arg(value_name = "TOOL")]
+        tool: String,
+    },
 }

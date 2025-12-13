@@ -1,4 +1,6 @@
-use casting_cli::{handle_completion, handle_list, handle_make, handle_repl, Cli, Commands};
+use casting_cli::{
+    commands::handle_gui, handle_completion, handle_list, handle_make, handle_repl, Cli, Commands,
+};
 use clap::Parser;
 
 fn main() -> anyhow::Result<()> {
@@ -15,5 +17,6 @@ fn main() -> anyhow::Result<()> {
         Commands::List => handle_list(),
         Commands::Repl { tool } => handle_repl(tool),
         Commands::Completion { shell } => handle_completion(shell),
+        Commands::Gui { tool } => handle_gui(tool),
     }
 }
