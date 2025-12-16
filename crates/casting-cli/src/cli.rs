@@ -11,6 +11,8 @@ pub enum TypeArg {
     Api,
     /// Expert/Persona (no tool dependency)
     Expert,
+    /// Kaiba persona (dynamic prompt from Kaiba API)
+    Kaiba,
 }
 
 #[derive(Parser)]
@@ -44,6 +46,10 @@ pub enum Commands {
         /// Base URL for the API (for API mode)
         #[arg(long, requires = "spec")]
         base_url: Option<String>,
+
+        /// Kaiba profile name (for Kaiba mode)
+        #[arg(long)]
+        profile: Option<String>,
     },
 
     /// List all configured tools

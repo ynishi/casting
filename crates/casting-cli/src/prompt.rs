@@ -97,5 +97,20 @@ You are an expert in: {}
                 tool_name, persona_trait, tool_name
             )
         }
+        ToolType::Kaiba { profile } => {
+            // Placeholder - actual prompt is fetched dynamically at runtime
+            format!(
+                r#"[Kaiba Dynamic Prompt]
+Profile: {}
+Tool: {}
+
+This is a placeholder. The actual system prompt will be fetched
+dynamically from Kaiba API when starting the REPL.
+
+Run: casting repl {}
+"#,
+                profile, tool_name, tool_name
+            )
+        }
     }
 }

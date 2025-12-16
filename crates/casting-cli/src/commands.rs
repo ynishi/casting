@@ -19,6 +19,7 @@ enum DetectedType {
     Cli { bin_path: String },
     Api { spec_url: String, base_url: String },
     Expert,
+    Kaiba { profile: String },
 }
 
 /// Detect tool type based on arguments and heuristics
@@ -27,6 +28,7 @@ fn detect_tool_type(
     explicit_type: Option<TypeArg>,
     spec: Option<String>,
     base_url: Option<String>,
+    profile: Option<String>,
 ) -> anyhow::Result<(DetectedType, String)> {
     // 1. Explicit --type takes priority
     if let Some(type_arg) = explicit_type {
@@ -56,6 +58,24 @@ fn detect_tool_type(
             TypeArg::Expert => {
                 println!("🔧 Type: Expert (explicit --type)");
                 return Ok((DetectedType::Expert, String::new()));
+            }
+            TypeArg::Kaiba => {
+                let profile_name = profile
+                    .ok_or_else(|| anyhow::anyhow!("--type kaiba requires --profile <NAME>"))?;
+                println!("🔧 Type: Kaiba (explicit --type)");
+                println!("🧠 Profile: {}", profile_name);
+                // Verify kaiba CLI is available
+                if Command::new("kaiba").arg("--version").output().is_err() {
+                    anyhow::bail!(
+                        "kaiba CLI not found. Install with: cargo install --path crates/kaiba-cli"
+                    );
+                }
+                return Ok((
+                    DetectedType::Kaiba {
+                        profile: profile_name,
+                    },
+                    String::new(),
+                ));
             }
         }
     }
@@ -111,17 +131,20 @@ pub fn handle_make(
     explicit_type: Option<TypeArg>,
     spec: Option<String>,
     base_url: Option<String>,
+    profile: Option<String>,
 ) -> anyhow::Result<()> {
     println!("✨ Creating configuration for: {}", tool_name);
     println!();
 
     // 1. Detect or use explicit type
-    let (detected, help_output) = detect_tool_type(&tool_name, explicit_type, spec, base_url)?;
+    let (detected, help_output) =
+        detect_tool_type(&tool_name, explicit_type, spec, base_url, profile)?;
 
     let (tool_type, type_label) = match detected {
         DetectedType::Cli { bin_path } => (ToolType::Cli { bin_path }, "CLI"),
         DetectedType::Api { spec_url, base_url } => (ToolType::Api { spec_url, base_url }, "API"),
         DetectedType::Expert => (ToolType::Expert, "Expert"),
+        DetectedType::Kaiba { profile } => (ToolType::Kaiba { profile }, "Kaiba"),
     };
 
     if !help_output.is_empty() {
@@ -175,6 +198,10 @@ pub fn handle_make(
         }
         ToolType::Expert => {
             println!("│ 💡 Generic expertise persona");
+        }
+        ToolType::Kaiba { profile } => {
+            println!("│ 🧠 Kaiba Profile: {}", profile);
+            println!("│ 💡 Dynamic prompt from Kaiba API");
         }
     }
     if !aliases.is_empty() {
@@ -252,6 +279,10 @@ pub fn handle_list() -> anyhow::Result<()> {
             ToolType::Expert => {
                 println!("    🧠 Type: Expert");
             }
+            ToolType::Kaiba { profile } => {
+                println!("    🧠 Type: Kaiba");
+                println!("    📍 Profile: {}", profile);
+            }
         }
 
         if !config.aliases.is_empty() {
@@ -285,10 +316,10 @@ pub fn handle_repl(tool: Option<String>) -> anyhow::Result<()> {
         }
         println!("🎬 Starting REPL for: {}", tool_name);
 
-        // system_prompt.txt を読み込み
-        let prompt_path = get_tool_config_dir(&tool_name)?.join("system_prompt.txt");
+        // Load config to check tool type
+        let config_path = get_tool_config_dir(&tool_name)?.join("config.json");
 
-        if !prompt_path.exists() {
+        if !config_path.exists() {
             anyhow::bail!(
                 "Tool '{}' is not configured. Run: casting make \"{}\"",
                 input_name,
@@ -296,8 +327,45 @@ pub fn handle_repl(tool: Option<String>) -> anyhow::Result<()> {
             );
         }
 
-        let system_prompt = fs::read_to_string(&prompt_path)?;
-        println!("📝 Loaded system prompt from: {}", prompt_path.display());
+        let config_str = fs::read_to_string(&config_path)?;
+        let migrator = setup_config_migrator()?;
+        let config: ToolConfig = migrator.load_with_fallback("tool_config", &config_str)?;
+
+        // Get system prompt based on tool type
+        let system_prompt = match &config.tool_type {
+            ToolType::Kaiba { profile } => {
+                // Dynamic prompt from Kaiba API
+                println!(
+                    "🧠 Fetching dynamic prompt from Kaiba (profile: {})...",
+                    profile
+                );
+
+                let output = Command::new("kaiba")
+                    .args(["prompt", "-f", "casting", "-p", profile, "-m"])
+                    .output()
+                    .map_err(|e| {
+                        anyhow::anyhow!("Failed to run kaiba CLI: {}. Is it installed?", e)
+                    })?;
+
+                if !output.status.success() {
+                    let stderr = String::from_utf8_lossy(&output.stderr);
+                    anyhow::bail!("kaiba prompt failed: {}", stderr);
+                }
+
+                let prompt = String::from_utf8(output.stdout)
+                    .map_err(|e| anyhow::anyhow!("Invalid UTF-8 from kaiba: {}", e))?;
+
+                println!("✓ Loaded dynamic prompt ({} bytes)", prompt.len());
+                prompt
+            }
+            _ => {
+                // Static prompt from file
+                let prompt_path = get_tool_config_dir(&tool_name)?.join("system_prompt.txt");
+                let prompt = fs::read_to_string(&prompt_path)?;
+                println!("📝 Loaded system prompt from: {}", prompt_path.display());
+                prompt
+            }
+        };
 
         // Claude Code に --system-prompt を渡す
         cmd.arg("--system-prompt").arg(&system_prompt);

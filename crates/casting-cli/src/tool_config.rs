@@ -9,6 +9,7 @@ pub enum ToolType {
     Cli { bin_path: String },
     Api { spec_url: String, base_url: String },
     Expert,
+    Kaiba { profile: String },
 }
 
 // Version 1.0.0 - Old format with direct bin_path
